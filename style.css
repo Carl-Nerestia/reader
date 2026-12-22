@@ -42,15 +42,16 @@ h1 { font-size: 28px; }
 /* 읽기 */
 #reader { position: fixed; inset: 0; background: var(--paper); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #view { position: absolute; inset: 0; overflow: hidden; touch-action: none; }
-#text {
+.leaf { position: absolute; inset: 0; overflow: hidden; background: var(--paper); box-shadow: 0 0 0 1px var(--line), 0 0 14px rgb(0 0 0 / .15); }
+.text {
   position: absolute; top: calc(var(--top) + 24px); bottom: calc(var(--bottom) + 36px);
   column-fill: auto; text-align: justify; white-space: pre-wrap; overflow-wrap: anywhere;
   font-size: var(--size); line-height: var(--leading); orphans: 1; widows: 1;
 }
-#text p { margin: 0; }
-#text .blank { height: .7em; }
-#text .chapter { font-weight: 700; margin-bottom: .8em; text-align: left; }
-[data-font=serif] #text { font-family: AppleMyungjo, 'Nanum Myeongjo', 'Noto Serif KR', Batang, ui-serif, serif; }
+.text p { margin: 0; }
+.text .blank { height: .7em; }
+.text .chapter { font-weight: 700; margin-bottom: .8em; text-align: left; }
+[data-font=serif] .text { font-family: AppleMyungjo, 'Nanum Myeongjo', 'Noto Serif KR', Batang, ui-serif, serif; }
 #percent { position: absolute; right: 22px; bottom: calc(var(--bottom) + 8px); font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums; pointer-events: none; }
 #ribbon { position: absolute; top: 0; right: 20px; width: 14px; height: calc(var(--top) + 20px); background: var(--ribbon); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 6px), 0 100%); pointer-events: none; }
 .bar { position: absolute; inset-inline: 0; background: var(--paper); }
@@ -89,6 +90,25 @@ input[type=text], input[type=password], input[type=search], textarea { width: 10
 #sheet-body ol { padding-left: 22px; }
 #sheet-body li { margin-block: 8px; }
 #sheet-body p { margin-block: 8px; }
+
+/* 아이패드처럼 넓은 화면 */
+@media (min-width: 700px) and (min-height: 600px) {
+  .text { top: calc(var(--top) + 48px); bottom: calc(var(--bottom) + 60px); }
+  #percent { right: 40px; bottom: calc(var(--bottom) + 22px); font-size: 14px; }
+  #ribbon { right: 40px; width: 18px; height: calc(var(--top) + 30px); }
+  .top { padding-inline: 20px; }
+  #menu .bottom > * { max-width: 640px; margin-inline: auto; }
+  #slider { display: block; }
+  #library { padding-inline: 40px; }
+  #library > * { max-width: 960px; }
+  #library footer { max-width: none; }
+  #add { max-width: 400px; }
+  :is(#books, #cloud-books) { display: grid; grid-template-columns: 1fr 1fr; column-gap: 40px; }
+  #sheet { background: rgb(0 0 0 / .4); align-items: center; justify-content: center; padding: calc(var(--top) + 24px) 24px calc(var(--bottom) + 24px); }
+  #sheet > * { width: min(100%, 620px); background: var(--paper); }
+  #sheet header { border-radius: 14px 14px 0 0; }
+  #sheet-body { flex: 0 1 760px; padding-bottom: 24px; border-radius: 0 0 14px 14px; }
+}
 
 #toast { position: fixed; inset: auto 16px calc(var(--bottom) + 48px); max-width: 460px; margin-inline: auto; z-index: 5; display: flex; align-items: center; justify-content: space-between; padding: 4px 8px 4px 16px; min-height: 52px; border-radius: 8px; background: var(--ink); color: var(--paper); }
 #library:not([hidden]) ~ #toast { bottom: calc(var(--bottom) + 88px); }

@@ -1,7 +1,7 @@
 import * as core from './core.js';
 import * as db from './db.js';
 import { Pager } from './reader.js';
-import { makeBackup, parseBackup, mergeBooks, GitHubBackup } from './backup.js';
+import { makeBackup, parseBackup, mergeBooks, placeOf, GitHubBackup } from './backup.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -50,13 +50,15 @@ function ask({ title, body = '', memo, ok = '확인', extra, danger, info }) {
   });
 }
 const failed = e => toast(e?.name === 'QuotaExceededError'
-  ? '아이폰 저장 공간이 부족해서 저장하지 못했어요.' : e?.message || '문제가 생겨 저장하지 못했어요.');
+  ? '저장 공간이 부족해서 저장하지 못했어요.' : e?.message || '문제가 생겨 저장하지 못했어요.');
 
 // ---------- 저장과 자동 백업
 let link = null;            // { repo, token, books: 소설 원본도 보관할지 }
 let cloud = new Set();      // GitHub에 원본이 있는 책 id
 let drop = new Set();       // GitHub에서 지워야 할 책 id
+let held = new Set();       // 다른 기기에서 보관을 지워 다시 올리지 않을 책 id
 let sync = { dirty: false, last: 0, error: '' };
+let seen = 0, openedAt = 0, pulledAt = 0;
 let rev = 0, syncing = null, syncTimer, syncAt = Infinity;
 
 const saveBook = b => db.putBook(b).catch(failed);
@@ -75,23 +77,44 @@ function schedule(delay) {
   syncAt = at;
   syncTimer = setTimeout(() => runSync().catch(() => {}), delay);
 }
-const SOON = 5000, LATER = 5 * 60000;
+const SOON = 5000, LATER = 60000, RETRY = 5 * 60000;
+
+/** 다른 기기의 새 기록을 가져온다. 앱을 열거나 다시 볼 때 부른다 */
+function pull() {
+  if (!link || Date.now() - pulledAt < 15000) return;
+  pulledAt = Date.now();
+  runSync({ full: true }).catch(() => { pulledAt = 0; });
+}
 
 function applyMerge(remote, opts) {
+  const here = book, theirs = here && remote.books.find(b => b.id === here.id);
+  const place = here ? placeOf(here, theirs, seen, Date.now() - openedAt < 20000) : 'mine';
+  const from = here?.pos, encoding = here?.encoding;
+  // 열자마자 넘긴 몇 쪽보다 다른 기기에서 읽던 자리가 먼저다
+  if (place === 'theirs') here.posAt = Math.min(here.posAt, theirs.posAt - 1);
   for (const m of mergeBooks([...books.values()], remote.books, opts)) {
     const mine = books.get(m.id);
     if (mine) Object.assign(mine, m); else books.set(m.id, m);
     saveBook(books.get(m.id));
   }
-  if ((remote.settings.upd || 0) > settings.upd) {
+  // 글자 크기 등은 기기마다 다를 수 있어 처음 연결하거나 복원할 때만 가져온다
+  if (opts.fresh && (remote.settings.upd || 0) > settings.upd) {
     settings = cleanSettings(remote.settings);
     db.setKv('settings', settings).catch(() => {});
     applyLook();
   }
+  if (!here) return;
+  if (here.encoding !== encoding) openBook(here);
+  else if (place === 'theirs') {
+    relayout();
+    toast('다른 기기에서 읽던 자리로 옮겼어요.', '되돌리기', () => { if (book === here) jump(from); });
+  } else if (place === 'ask') {
+    toast(`다른 기기에서는 ${pctText(theirs.pct)}까지 읽었어요.`, '그 자리로', () => { if (book === here) jump(theirs.pos); });
+  }
 }
 
 async function runSync(opts = {}, using = link) {
-  if (syncing) await syncing.catch(() => {});
+  while (syncing) await syncing.catch(() => {});
   if (!using) return;
   clearTimeout(syncTimer);
   syncAt = Infinity;
@@ -102,15 +125,17 @@ async function runSync(opts = {}, using = link) {
       await hub.sync(remote => {
         if (remote) applyMerge(remote, opts);
         sent = rev;
-        return makeBackup([...books.values()], settings);
+        if (book) seen = book.posAt;
+        // 기기마다 설정이 달라도 여는 것만으로 백업이 바뀌지 않게 한다
+        return makeBackup([...books.values()], (remote?.settings.upd || 0) > settings.upd ? remote.settings : settings);
       });
       const done = { dirty: sent !== rev, last: Date.now(), error: '' };
       sync.last = done.last;
       await syncFiles(hub, using, opts.full);
       sync = { ...done, dirty: sent !== rev };
     } catch (e) {
-      sync.error = e.message;
-      sync.dirty = true;
+      // 보낼 것이 없는데 인터넷만 끊긴 것은 문제로 알리지 않는다
+      if (!e.offline || sync.dirty) Object.assign(sync, { error: e.message, dirty: true });
       throw e;
     } finally {
       saveSync();
@@ -120,15 +145,18 @@ async function runSync(opts = {}, using = link) {
   })();
   try { await syncing; } finally {
     syncing = null;
-    if (sync.dirty) schedule(LATER);
+    if (sync.dirty) schedule(sync.error ? RETRY : LATER);
   }
 }
-const saveCloud = () => db.setKv('cloud', { ids: [...cloud], drop: [...drop] }).catch(() => {});
+const saveCloud = () => db.setKv('cloud', { ids: [...cloud], drop: [...drop], held: [...held] }).catch(() => {});
 
 /** 기록 백업이 끝난 뒤 소설 원본을 맞춘다. 켜지 않았으면 올리지 않는다 */
 async function syncFiles(hub, using, full) {
   if (full) {
-    cloud = new Set(Object.keys(await hub.listBooks()).filter(id => !drop.has(id)));
+    const listed = new Set(Object.keys(await hub.listBooks()).filter(id => !drop.has(id)));
+    for (const id of cloud) if (!listed.has(id)) held.add(id);
+    for (const id of listed) held.delete(id);
+    cloud = listed;
     saveCloud();
   }
   for (const id of [...drop]) {
@@ -139,7 +167,7 @@ async function syncFiles(hub, using, full) {
   }
   for (const b of [...books.values()]) {
     if (using.off || !using.books) return;
-    if (!b.hasFile || cloud.has(b.id)) continue;
+    if (!b.hasFile || cloud.has(b.id) || held.has(b.id)) continue;
     const bytes = await db.getFile(b.id);
     if (!bytes) continue;
     await hub.putBook(b.id, new Uint8Array(bytes));
@@ -149,9 +177,12 @@ async function syncFiles(hub, using, full) {
     saveCloud();
   }
 }
-addEventListener('online', () => sync.dirty && schedule(1000));
+addEventListener('online', pull);
 document.addEventListener('visibilitychange', () => {
-  if (sync.dirty && link) runSync().catch(() => {});
+  if (document.visibilityState === 'visible') {
+    if (book) { seen = book.posAt; openedAt = Date.now(); }
+    pull();
+  } else if (sync.dirty && link) runSync().catch(() => {});
 });
 
 function showBackupState() {
@@ -164,7 +195,8 @@ function showBackupState() {
 function showLibrary() {
   $('reader').hidden = true;
   $('library').hidden = false;
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  // 아이패드 사파리는 자신을 맥이라고 알린다
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   $('install-hint').hidden = !ios || navigator.standalone === true;
   showBackupState();
   const list = [...books.values()].filter(b => b.hasFile).sort((a, b) => (b.readAt || b.addedAt) - (a.readAt || a.addedAt));
@@ -181,7 +213,7 @@ function showLibrary() {
   $('books').replaceChildren(...list.map(b => el('li', {},
     el('button', { className: 'open', onclick: () => openBook(b) },
       el('b', { textContent: b.title }),
-      el('small', { textContent: (b.pct ? pctText(b.pct) : '아직 읽지 않음') + (link?.books ? (cloud.has(b.id) ? ' · GitHub에 보관됨' : ' · 보관 대기 중') : '') }),
+      el('small', { textContent: (b.pct ? pctText(b.pct) : '아직 읽지 않음') + (link?.books ? (cloud.has(b.id) ? ' · GitHub에 보관됨' : held.has(b.id) ? ' · 이 기기에만 있음' : ' · 보관 대기 중') : '') }),
       Object.assign(el('progress', { max: 100, value: b.pct }), { ariaHidden: 'true' })),
     el('button', { className: 'more', textContent: '관리', ariaLabel: b.title + ' 관리', onclick: () => manage(b) }))));
 }
@@ -196,11 +228,12 @@ async function storeBook(id, buf, title) {
   if (!body.trim()) throw new Error('읽을 내용이 없어요.');
   const b = {
     id, pos: 0, pct: 0, posAt: 0, marks: [], readAt: 0, ...old,
-    title, encoding, length: body.length, addedAt: Date.now(), hasFile: true,
+    title, encoding, length: body.length, addedAt: Date.now(), hasFile: true, gone: false,
   };
   await db.addFile(b, buf);
   books.set(id, b);
   drop.delete(id);
+  held.delete(id);
   saveCloud();
   return b;
 }
@@ -239,7 +272,7 @@ async function addFiles(files) {
       added++;
       if (old && (old.pos || old.marks.some(m => !m.del))) revived++;
     } catch (e) {
-      problems.push(`${f.name}: ${e?.name === 'QuotaExceededError' ? '아이폰 저장 공간이 부족해요.' : e?.message || '파일을 읽지 못했어요.'}`);
+      problems.push(`${f.name}: ${e?.name === 'QuotaExceededError' ? '저장 공간이 부족해요.' : e?.message || '파일을 읽지 못했어요.'}`);
     }
   }
   if (added) { changed(SOON); navigator.storage?.persist?.().catch(() => {}); }
@@ -286,9 +319,9 @@ function manage(b) {
     if (b.hasFile) body.append(...rows, sample);
     if (b.hasFile && stored) body.append(
       el('h3', { textContent: '저장 공간 비우기' }),
-      el('p', { className: 'soft', textContent: '읽던 위치와 메모는 그대로 두고 소설 파일만 이 아이폰에서 내립니다. 책장에서 언제든 다시 받을 수 있습니다.' }),
+      el('p', { className: 'soft', textContent: '읽던 위치와 메모는 그대로 두고 소설 파일만 이 기기에서 내립니다. 책장에서 언제든 다시 받을 수 있습니다.' }),
       el('button', {
-        className: 'row', textContent: '이 아이폰에서만 내리기', onclick: async () => {
+        className: 'row', textContent: '이 기기에서만 내리기', onclick: async () => {
           const off = { ...b, hasFile: false };
           try { await db.removeFile(off); } catch (e) { failed(e); return; }
           books.set(b.id, off);
@@ -301,11 +334,11 @@ function manage(b) {
         const n = b.marks.filter(m => !m.del).length;
         const yes = await ask({
           title: '이 책을 삭제할까요?', ok: '삭제', danger: true,
-          body: `${b.title}\n\n읽던 위치${n ? `, 책갈피 ${n}개와 메모` : ''}도 함께 삭제됩니다. ` + (stored ? 'GitHub에 보관한 소설 파일도 삭제됩니다. 단, GitHub 저장소의 변경 기록에는 남습니다.' : '앱 밖에 있는 원본 파일은 그대로 남습니다.'),
+          body: `${b.title}\n\n읽던 위치${n ? `, 책갈피 ${n}개와 메모` : ''}도 함께 삭제됩니다. ` + (stored ? 'GitHub에 보관한 소설 파일도 삭제됩니다. 단, GitHub 저장소의 변경 기록과 다른 기기에 받아 둔 책은 남습니다.' : '앱 밖에 있는 원본 파일은 그대로 남습니다.'),
         });
         if (!yes) return;
         const now = Date.now();
-        const gone = { encoding: 'utf-8', length: 0, addedAt: 0, ...b, hasFile: false, pos: 0, pct: 0, posAt: now, readAt: 0, marks: b.marks.map(m => ({ ...m, memo: '', del: true, upd: now })) };
+        const gone = { encoding: 'utf-8', length: 0, addedAt: 0, ...b, hasFile: false, gone: true, pos: 0, pct: 0, posAt: now, readAt: 0, marks: b.marks.map(m => ({ ...m, memo: '', del: true, upd: now })) };
         try { await db.removeFile(gone); } catch (e) { failed(e); return; }
         books.set(b.id, gone);
         if (stored) { drop.add(b.id); cloud.delete(b.id); saveCloud(); }
@@ -326,6 +359,8 @@ async function openBook(b) {
     text = core.decode(new Uint8Array(bytes), b.encoding);
   } catch (e) { showLibrary(); failed(e); return; }
   book = b;
+  seen = b.posAt;
+  openedAt = Date.now();
   toc = core.findToc(text);
   b.readAt = Date.now();
   saveBook(b);
@@ -336,11 +371,12 @@ async function openBook(b) {
   $('book-title').textContent = b.title;
   pager.load(text, toc);
   relayout();
+  pull();
 }
 
 function relayout() {
   if (!book || $('reader').hidden || !pager.view.clientWidth) return;
-  pager.layout(settings.margin);
+  pager.layout(settings.size, settings.margin);
   pager.goto(Math.min(book.pos, Math.max(0, text.length - 1)));
   refresh();
 }
@@ -372,9 +408,10 @@ function jump(pos) {
   pager.goto(pos);
   moved();
 }
-function turn(dir) {
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+function turn(dir, axis = 'x') {
   if (!$('menu').hidden) { $('menu').hidden = true; return; }
-  if (pager.turn(dir)) moved();
+  if (pager.turn(dir, still.matches ? '' : axis)) moved();
   else toast(dir > 0 ? '마지막 쪽이에요.' : '첫 쪽이에요.');
 }
 
@@ -385,7 +422,8 @@ $('view').addEventListener('pointerup', e => {
   if (!down) return;
   const dx = e.clientX - down.x, dy = e.clientY - down.y;
   down = null;
-  if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) return turn(dx < 0 ? 1 : -1);
+  const axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y', far = axis === 'x' ? dx : dy;
+  if (Math.abs(far) > 40) return turn(far < 0 ? 1 : -1, axis);
   if (Math.hypot(dx, dy) > 12) return;
   const x = e.clientX / innerWidth;
   if (x < 0.3) turn(-1);
@@ -397,12 +435,14 @@ addEventListener('keydown', e => {
   if ($('reader').hidden || !$('sheet').hidden || $('dialog').open || e.target.matches('input,button')) return;
   if (['ArrowRight', 'PageDown', ' '].includes(e.key)) turn(1);
   else if (['ArrowLeft', 'PageUp'].includes(e.key)) turn(-1);
+  else if (e.key === 'ArrowDown') turn(1, 'y');
+  else if (e.key === 'ArrowUp') turn(-1, 'y');
   else if (e.key === 'Enter') $('menu').hidden = !$('menu').hidden;
 });
 let sizeTimer;
 new ResizeObserver(() => { clearTimeout(sizeTimer); sizeTimer = setTimeout(relayout, 80); }).observe($('view'));
 
-$('to-library').onclick = () => { book = null; text = ''; toc = []; showLibrary(); };
+$('to-library').onclick = () => { book = null; text = ''; toc = []; showLibrary(); if (sync.dirty) schedule(1000); };
 $('slider').oninput = e => {
   const pos = Math.floor(e.target.value / 1000 * text.length);
   $('where').textContent = [chapterAt(pos), pctText(e.target.value / 10)].filter(Boolean).join(' · ');
@@ -426,6 +466,8 @@ function closeSheet() {
   $('sheet-body').replaceChildren();
 }
 $('close-sheet').onclick = () => { closeSheet(); if (!book) showLibrary(); };
+// 넓은 화면에서는 창 바깥을 눌러도 닫힌다
+$('sheet').onclick = e => { if (e.target === $('sheet')) $('close-sheet').click(); };
 
 $('open-toc').onclick = () => sheet('목차', body => {
   if (!toc.length) {
@@ -574,13 +616,15 @@ function fillBackup(body) {
       if (body.contains(now)) fillBackup(body);
     };
     body.append(
-      el('p', { textContent: `${link.repo}에 자동으로 백업합니다.` }),
+      el('p', { textContent: `${link.repo}에 자동으로 백업합니다. 같은 저장소에 연결한 기기끼리는 앱을 열 때 읽던 자리가 이어집니다.` }),
       el('p', { className: 'soft', textContent: '마지막 백업: ' + (sync.last ? new Date(sync.last).toLocaleString('ko-KR', { dateStyle: 'long', timeStyle: 'short' }) : '아직 없음') }));
     if (sync.error) body.append(el('p', { className: 'danger', textContent: sync.error }));
     const keep = el('input', { type: 'checkbox', checked: !!link.books });
     keep.onchange = async () => {
       link.books = keep.checked;
       await db.setKv('link', link).catch(failed);
+      held.clear();
+      saveCloud();
       if (!keep.checked) return toast('이제 새 소설은 올리지 않아요. 이미 보관한 소설은 남아 있습니다.');
       sync.dirty = true;
       saveSync();
@@ -593,11 +637,12 @@ function fillBackup(body) {
       el('p', { className: 'soft', textContent: '켜면 책장의 소설 원본을 같은 비공개 저장소에 올립니다. 앱을 다시 설치해도 책장에서 바로 받을 수 있습니다.' }));
     body.append(now, el('button', {
       className: 'quiet', textContent: '연결 해제', onclick: async () => {
-        if (!await ask({ title: '자동 백업을 끌까요?', body: '이 아이폰에서 토큰을 지웁니다. GitHub에 있는 백업은 그대로 남습니다.', ok: '끄기', danger: true })) return;
+        if (!await ask({ title: '자동 백업을 끌까요?', body: '이 기기에서 토큰을 지웁니다. GitHub에 있는 백업은 그대로 남습니다.', ok: '끄기', danger: true })) return;
         link.off = true;
         link = null;
         cloud.clear();
         drop.clear();
+        held.clear();
         saveCloud();
         sync = { dirty: true, last: 0, error: '' };
         clearTimeout(syncTimer);
@@ -638,7 +683,7 @@ function fillBackup(body) {
       el('ol', {},
         el('li', { textContent: 'GitHub에서 비공개(Private) 저장소를 하나 만듭니다.' }),
         el('li', { textContent: 'Settings → Developer settings → Fine-grained tokens에서 토큰을 만듭니다. 방금 만든 저장소만 고르고, Contents 권한을 Read and write로 정합니다.' }),
-        el('li', { textContent: '저장소 이름과 토큰을 아래에 붙여 넣습니다. 토큰은 이 아이폰에만 저장됩니다.' })),
+        el('li', { textContent: '저장소 이름과 토큰을 아래에 붙여 넣습니다. 토큰은 이 기기에만 저장됩니다.' })),
       el('label', { className: 'field' }, el('span', { textContent: '저장소' }), repo),
       el('label', { className: 'field' }, el('span', { textContent: '토큰' }), token), why, go);
   }
@@ -685,10 +730,11 @@ $('restore-file').onchange = async e => {
     const kept = await db.getKv('cloud');
     cloud = new Set(kept?.ids);
     drop = new Set(kept?.drop);
+    held = new Set(kept?.held);
     applyLook();
     const last = books.get(await db.getKv('last'));
     if (last?.hasFile) await openBook(last); else showLibrary();
-    if (sync.dirty) schedule(3000);
+    pull();
   } catch (e) {
     applyLook();
     showLibrary();

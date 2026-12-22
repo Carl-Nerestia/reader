@@ -1,4 +1,4 @@
-// 아이폰 안의 저장소: books(기록), files(원본 바이트), kv(설정)
+// 기기 안의 저장소: books(기록), files(원본 바이트), kv(설정)
 let opening;
 const open = () => opening ??= new Promise((ok, no) => {
   const r = indexedDB.open('txt-reader', 1);

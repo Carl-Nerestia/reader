@@ -85,6 +85,14 @@ export function lastAtOrBefore(list, pos, key) {
 }
 export const sectionAt = (sections, pos) => Math.max(0, lastAtOrBefore(sections, pos, 'start'));
 
+/** 화면 크기에 맞는 단 수와 한 단의 좌우 여백(px). 넓은 가로 화면은 책처럼 두 단, 한 줄은 너무 길지 않게 */
+export function pageShape(width, height, size, margin) {
+  const tablet = Math.min(width, height) >= 600;
+  const cols = tablet && width > height && width >= 960 ? 2 : 1;
+  const spare = (width / cols - 48 - size * 38) / 2;
+  return { cols, side: Math.round(margin + Math.max(tablet ? 16 : 0, spare)) };
+}
+
 export function search(text, query, limit = 300) {
   const re = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
   const hits = [];

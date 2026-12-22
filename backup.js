@@ -5,7 +5,7 @@ const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 const cleanMark = m => ({ id: m.id, pos: m.pos, memo: m.memo, at: m.at, upd: m.upd, del: !!m.del });
 const cleanBook = b => ({
   id: b.id, title: b.title, encoding: b.encoding, length: b.length, pos: b.pos, pct: b.pct, posAt: b.posAt,
-  marks: b.marks.map(cleanMark).sort(byId),
+  marks: b.marks.map(cleanMark).sort(byId), ...(b.gone && { gone: true }),
 });
 
 export const makeBackup = (books, settings) =>
@@ -37,9 +37,14 @@ export function mergeBooks(local, remote, { fresh = false, revive = false, now =
   for (const r of remote) {
     const l = out.get(r.id);
     if (!l) { out.set(r.id, { ...r, hasFile: false, addedAt: 0, readAt: r.posAt }); continue; }
+    // 다른 기기에서 지운 책이라도 이 기기에 파일이 있으면 이 기기의 기록을 지킨다
+    if (r.gone && l.hasFile && r.posAt > l.posAt) {
+      out.set(r.id, { ...l, posAt: now, marks: l.marks.map(m => m.del ? m : { ...m, upd: now }) });
+      continue;
+    }
     const useRemote = r.posAt > l.posAt || (fresh && l.addedAt > r.posAt && r.pos > l.pos) ||
       (revive && !l.hasFile && r.pos > l.pos);
-    const place = useRemote ? { encoding: r.encoding, length: r.length, pos: r.pos, pct: r.pct, posAt: r.posAt } : {};
+    const place = useRemote ? { encoding: r.encoding, length: r.length, pos: r.pos, pct: r.pct, posAt: r.posAt, readAt: r.posAt, gone: r.gone } : {};
     const marks = new Map(l.marks.map(m => [m.id, m]));
     for (const m of r.marks) {
       const mine = marks.get(m.id);
@@ -49,6 +54,15 @@ export function mergeBooks(local, remote, { fresh = false, revive = false, now =
     out.set(r.id, { ...l, ...place, marks: [...marks.values()] });
   }
   return [...out.values()];
+}
+
+/**
+ * 읽는 중인 책의 자리를 어느 쪽으로 할지. seen: 이 기기가 마지막으로 맞춰 본 위치의 시각
+ * 'mine' 그대로 | 'theirs' 다른 기기의 자리로 | 'ask' 둘 다 읽었으니 알려만 준다
+ */
+export function placeOf(mine, theirs, seen, justOpened) {
+  if (!theirs || theirs.gone || theirs.posAt <= seen || theirs.pos === mine.pos) return 'mine';
+  return theirs.posAt > mine.posAt || justOpened ? 'theirs' : 'ask';
 }
 
 export function toBase64(s) {

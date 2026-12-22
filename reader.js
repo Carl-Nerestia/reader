@@ -1,10 +1,12 @@
 // 한 구간만 다단으로 그려서 쪽을 나눈다. 위치는 항상 본문의 글자 번호.
-import { buildSections, sectionAt, lastAtOrBefore } from './core.js';
+import { buildSections, sectionAt, lastAtOrBefore, pageShape } from './core.js';
 
 export class Pager {
   constructor(view, body) {
     this.view = view;
     this.body = body;
+    this.leaf = body.parentElement;
+    this.motion = [];
     this.text = '';
   }
 
@@ -15,19 +17,24 @@ export class Pager {
     this.section = -1;
   }
 
-  /** margin: 좌우 여백(px). 단 사이 간격을 여백의 두 배로 두어 한 쪽이 화면 폭과 같다 */
-  layout(margin) {
+  /** 단 사이 간격을 여백의 두 배로 두어 한 쪽(한 단 또는 두 단)이 화면 폭과 같다 */
+  layout(size, margin) {
+    this.settle();
     this.step = this.view.clientWidth;
-    this.body.style.width = this.step - margin * 2 + 'px';
-    this.body.style.columnWidth = this.step - margin * 2 + 'px';
-    this.body.style.columnGap = margin * 2 + 'px';
-    this.body.style.left = margin + 'px';
+    const { cols, side } = pageShape(this.step, this.view.clientHeight, size, margin);
+    const s = this.body.style, width = this.step - side * 2 + 'px';
+    s.width = width;
+    s.columnCount = cols > 1 ? cols : 'auto';
+    s.columnWidth = cols > 1 ? 'auto' : width;
+    s.columnGap = side * 2 + 'px';
+    s.left = side + 'px';
     this.section = -1;
   }
 
   render(index) {
     if (index === this.section) return;
     this.section = index;
+    this.stale = true;
     const { start, end } = this.sections[index];
     this.paras = [];
     const frag = document.createDocumentFragment();
@@ -102,19 +109,56 @@ export class Pager {
   }
 
   goto(pos) {
+    this.settle();
     this.render(sectionAt(this.sections, pos));
     this.show(this.columnOf(pos));
   }
 
-  /** 넘어갔으면 true */
-  turn(dir) {
-    const page = this.page + dir;
-    if (page >= 0 && page < this.pages) { this.show(page); return true; }
+  /** 넘어갔으면 true. axis: 넘기는 모션의 방향 'x' | 'y', 없으면 모션 없이 바꾼다 */
+  turn(dir, axis) {
+    const page = this.page + dir, inside = page >= 0 && page < this.pages;
     const next = this.section + dir;
-    if (next < 0 || next >= this.sections.length) return false;
-    this.render(next);
-    this.show(dir > 0 ? 0 : this.pages - 1);
+    if (!inside && (next < 0 || next >= this.sections.length)) return false;
+    this.settle();
+    if (axis) this.keepOld();
+    if (inside) this.show(page);
+    else {
+      this.render(next);
+      this.show(dir > 0 ? 0 : this.pages - 1);
+    }
+    if (axis) this.slide(dir, axis);
     return true;
+  }
+
+  /** 지금 쪽을 똑같은 겹에 남긴다. 구간이나 모양이 바뀔 때만 새로 복사한다 */
+  keepOld() {
+    if (this.stale || !this.twin) {
+      this.twin?.remove();
+      this.twin = this.leaf.cloneNode(true);
+      this.twin.firstElementChild.removeAttribute('id');
+      this.twin.ariaHidden = 'true';
+      this.view.prepend(this.twin);
+      this.stale = false;
+    }
+    this.twin.firstElementChild.style.transform = this.body.style.transform;
+    this.twin.style.visibility = 'visible';
+  }
+
+  slide(dir, axis) {
+    const x = axis === 'x' ? dir * this.step : 0, y = axis === 'y' ? dir * this.view.clientHeight : 0;
+    const how = { duration: axis === 'x' ? 280 : 320, easing: 'cubic-bezier(.25, .7, .25, 1)', fill: 'both' };
+    this.motion = [
+      this.leaf.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }], how),
+      this.twin.animate([{ transform: 'none' }, { transform: `translate(${-x}px, ${-y}px)` }], how),
+    ];
+    this.motion[0].onfinish = () => this.settle();
+  }
+
+  /** 넘어가는 중이면 바로 끝낸다 */
+  settle() {
+    for (const m of this.motion) { m.onfinish = null; m.cancel(); }
+    this.motion = [];
+    if (this.twin) this.twin.style.visibility = 'hidden';
   }
 
   get start() { return this.startOf(this.page); }
