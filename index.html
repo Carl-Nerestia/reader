@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>책장</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#fbfaf7">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="책장">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+
+<main id="library" hidden>
+  <header>
+    <h1>책장</h1>
+    <button id="open-backup" class="quiet">백업</button>
+  </header>
+  <p id="install-hint" class="note" hidden>먼저 사파리의 공유 버튼에서 <b>홈 화면에 추가</b>를 누르고, 홈 화면의 아이콘으로 열어 주세요. 책은 그다음에 추가해야 앱 안에 남습니다.</p>
+  <button id="backup-state" class="note" hidden></button>
+  <ul id="books"></ul>
+  <p id="empty" hidden>아직 책이 없습니다. 아래 버튼을 눌러 txt 파일을 골라 주세요. 여러 권을 한 번에 고를 수 있습니다.</p>
+  <footer><button id="add" class="main">책 추가</button></footer>
+  <input id="file" type="file" accept=".txt,text/plain" multiple hidden>
+  <input id="restore-file" type="file" accept=".json,.txt,application/json,text/plain" hidden>
+</main>
+
+<main id="reader" hidden>
+  <div id="view"><div id="text"></div></div>
+  <div id="ribbon" hidden></div>
+  <div id="percent"></div>
+  <div id="menu" hidden>
+    <div class="bar top">
+      <button id="to-library">책장</button>
+      <span id="book-title"></span>
+      <button id="toggle-mark">책갈피 꽂기</button>
+    </div>
+    <div class="bar bottom">
+      <div id="where"></div>
+      <input id="slider" type="range" min="0" max="1000" aria-label="읽는 위치">
+      <nav>
+        <button id="open-toc">목차</button>
+        <button id="open-search">검색</button>
+        <button id="open-marks">책갈피</button>
+        <button id="open-look">보기</button>
+      </nav>
+    </div>
+  </div>
+</main>
+
+<section id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+  <header><h2 id="sheet-title"></h2><button id="close-sheet">닫기</button></header>
+  <div id="sheet-body"></div>
+</section>
+
+<div id="toast" role="status" hidden><span></span><button></button></div>
+
+<dialog id="dialog">
+  <h2></h2>
+  <p></p>
+  <textarea rows="5" aria-label="메모"></textarea>
+  <div class="actions"><button class="cancel">취소</button><button class="extra"></button><button class="ok"></button></div>
+</dialog>
+
+</body>
+</html>
