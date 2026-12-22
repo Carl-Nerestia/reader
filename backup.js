@@ -60,6 +60,15 @@ export const fromBase64 = s =>
   new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g, '')), c => c.charCodeAt(0)));
 
 const FILE = 'txt-reader-backup.json';
+const SLOW = { timeout: 5 * 60000 };
+const bookPath = id => `/contents/books/${id}.txt`;
+
+/** 큰 파일도 한꺼번에 펼치지 않도록 3의 배수 크기로 나눠 바꾼다 */
+export function bytesToBase64(bytes) {
+  const parts = [];
+  for (let i = 0; i < bytes.length; i += 0x6000) parts.push(btoa(String.fromCharCode(...bytes.subarray(i, i + 0x6000))));
+  return parts.join('');
+}
 
 export class GitHubBackup {
   constructor({ repo, token, fetch: f = (...a) => fetch(...a) }) {
@@ -68,17 +77,17 @@ export class GitHubBackup {
     this.fetch = f;
   }
 
-  async call(method, path, body, allowed = []) {
+  async call(method, path, body, allowed = [], { raw = false, timeout = 20000 } = {}) {
     let res;
     const stop = new AbortController();
-    const timer = setTimeout(() => stop.abort(), 20000);
+    const timer = setTimeout(() => stop.abort(), timeout);
     try {
       res = await this.fetch(this.base + path, {
         method, cache: 'no-store', signal: stop.signal,
-        headers: { Authorization: 'Bearer ' + this.token, Accept: 'application/vnd.github+json' },
+        headers: { Authorization: 'Bearer ' + this.token, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json' },
         body: body && JSON.stringify(body),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = raw && res.ok ? await res.arrayBuffer() : await res.json().catch(() => ({}));
       if (res.ok || allowed.includes(res.status)) return { status: res.status, data };
     } catch {
       throw Object.assign(new Error('인터넷에 연결되면 다시 백업할게요.'), { offline: true });
@@ -107,5 +116,37 @@ export class GitHubBackup {
       if (put.status < 300) return;
     }
     throw new Error('다른 곳에서 동시에 백업 중이에요. 잠시 뒤 다시 시도할게요.');
+  }
+
+  // ---- 소설 원본. sync()가 비공개 저장소임을 확인한 뒤에만 부른다
+  /** { 책 id: 파일 sha } */
+  async listBooks() {
+    const { status, data } = await this.call('GET', '/contents/books', null, [404]);
+    if (status === 404 || !Array.isArray(data)) return {};
+    return Object.fromEntries(data.filter(f => /^[0-9a-f]{64}\.txt$/.test(f.name)).map(f => [f.name.slice(0, 64), f.sha]));
+  }
+
+  async putBook(id, bytes) {
+    const content = bytesToBase64(bytes);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { status } = await this.call('PUT', bookPath(id), { message: 'add book', content }, [409, 422], SLOW);
+      if (status < 300) return;
+      if (status === 422 && (await this.listBooks())[id]) return; // 이미 있음
+    }
+    throw new Error('소설 파일을 GitHub에 보관하지 못했어요. 잠시 뒤 다시 시도할게요.');
+  }
+
+  async getBook(id) {
+    return (await this.call('GET', bookPath(id), null, [], { raw: true, ...SLOW })).data;
+  }
+
+  async deleteBook(id) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const sha = (await this.listBooks())[id];
+      if (!sha) return;
+      const { status } = await this.call('DELETE', bookPath(id), { message: 'delete book', sha }, [404, 409, 422]);
+      if (status < 300 || status === 404) return;
+    }
+    throw new Error('GitHub의 소설 파일을 삭제하지 못했어요. 잠시 뒤 다시 시도할게요.');
   }
 }
