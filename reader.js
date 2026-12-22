@@ -7,6 +7,8 @@ export class Pager {
     this.body = body;
     this.leaf = body.parentElement;
     this.motion = [];
+    this.copies = [];
+    this.version = 0;
     this.text = '';
   }
 
@@ -22,6 +24,8 @@ export class Pager {
     this.settle();
     this.step = this.view.clientWidth;
     const { cols, side } = pageShape(this.step, this.view.clientHeight, size, margin);
+    this.cols = cols;
+    this.view.classList.toggle('spread', cols > 1);
     const s = this.body.style, width = this.step - side * 2 + 'px';
     s.width = width;
     s.columnCount = cols > 1 ? cols : 'auto';
@@ -34,7 +38,7 @@ export class Pager {
   render(index) {
     if (index === this.section) return;
     this.section = index;
-    this.stale = true;
+    this.version++;
     const { start, end } = this.sections[index];
     this.paras = [];
     const frag = document.createDocumentFragment();
@@ -114,53 +118,101 @@ export class Pager {
     this.show(this.columnOf(pos));
   }
 
-  /** 넘어갔으면 true. axis: 넘기는 모션의 방향 'x' | 'y', 없으면 모션 없이 바꾼다 */
-  turn(dir, axis) {
+  /** 넘어갔으면 true. effect: 'x' | 'y' 그 방향으로 밀기, 'book' 책장 넘김, 없으면 바로 바꾼다 */
+  turn(dir, effect) {
     const page = this.page + dir, inside = page >= 0 && page < this.pages;
     const next = this.section + dir;
     if (!inside && (next < 0 || next >= this.sections.length)) return false;
     this.settle();
-    if (axis) this.keepOld();
+    const book = effect === 'book', spread = book && this.cols > 1;
+    const old = effect && this.copy(), oldFlap = spread && this.copy();
     if (inside) this.show(page);
     else {
       this.render(next);
       this.show(dir > 0 ? 0 : this.pages - 1);
     }
-    if (axis) this.slide(dir, axis);
+    if (!effect) return true;
+    // 기울어진 동안에는 글자 위치를 잴 수 없으므로 미리 재어 둔다
+    void [this.start, this.end];
+    if (spread) this.flipSpread(dir, old, oldFlap, this.copy());
+    else if (book) this.flipLeaf(dir, old);
+    else this.slide(dir, effect, old);
+    this.motion[0].onfinish = () => this.settle();
     return true;
   }
 
-  /** 지금 쪽을 똑같은 겹에 남긴다. 구간이나 모양이 바뀔 때만 새로 복사한다 */
-  keepOld() {
-    if (this.stale || !this.twin) {
-      this.twin?.remove();
-      this.twin = this.leaf.cloneNode(true);
-      this.twin.firstElementChild.removeAttribute('id');
-      this.twin.ariaHidden = 'true';
-      this.view.prepend(this.twin);
-      this.stale = false;
+  /** 지금 쪽과 똑같은 겹. 구간이나 모양이 그대로면 전에 만든 것을 다시 쓴다 */
+  copy() {
+    let c = this.copies.find(x => !x.used && x.version === this.version);
+    if (!c) {
+      const i = this.copies.findIndex(x => !x.used && x.version !== this.version);
+      if (i >= 0) this.copies.splice(i, 1)[0].el.remove();
+      c = { version: this.version, el: this.leaf.cloneNode(true) };
+      c.el.firstElementChild.removeAttribute('id');
+      c.el.ariaHidden = 'true';
+      this.view.prepend(c.el);
+      this.copies.push(c);
     }
-    this.twin.firstElementChild.style.transform = this.body.style.transform;
-    this.twin.style.visibility = 'visible';
+    c.used = true;
+    c.el.firstElementChild.style.transform = this.body.style.transform;
+    c.el.style.visibility = 'visible';
+    return c.el;
   }
 
-  slide(dir, axis) {
+  slide(dir, axis, old) {
     const x = axis === 'x' ? dir * this.step : 0, y = axis === 'y' ? dir * this.view.clientHeight : 0;
     const how = { duration: axis === 'x' ? 280 : 320, easing: 'cubic-bezier(.25, .7, .25, 1)', fill: 'both' };
     this.motion = [
       this.leaf.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }], how),
-      this.twin.animate([{ transform: 'none' }, { transform: `translate(${-x}px, ${-y}px)` }], how),
+      old.animate([{ transform: 'none' }, { transform: `translate(${-x}px, ${-y}px)` }], how),
     ];
-    this.motion[0].onfinish = () => this.settle();
+  }
+
+  tilt(deg) { return `perspective(${Math.max(1600, this.step * 2.2)}px) rotateY(${deg}deg)`; }
+  shade(el, frames, how) { return el.lastElementChild.animate(frames.map(([offset, opacity]) => ({ offset, opacity })), how); }
+
+  /** 한 쪽 화면: 왼쪽 가장자리를 축으로 책장 한 장이 넘어간다 */
+  flipLeaf(dir, old) {
+    const [flap, under] = dir > 0 ? [old, this.leaf] : [this.leaf, old];
+    flap.style.zIndex = 1;
+    flap.style.transformOrigin = '0 50%';
+    const how = { duration: 480, easing: 'cubic-bezier(.4, .1, .4, 1)', fill: 'both', direction: dir > 0 ? 'normal' : 'reverse' };
+    this.motion = [
+      flap.animate([{ transform: this.tilt(0) }, { transform: this.tilt(-90) }], how),
+      this.shade(flap, [[0, 0], [1, .3]], how),
+      this.shade(under, [[0, .25], [1, 0]], how),
+    ];
+  }
+
+  /** 두 쪽 화면: 가운데를 축으로 앞면(이전 쪽)이 넘어가고 뒷면(새 쪽)이 내려앉는다 */
+  flipSpread(dir, old, front, back) {
+    const left = 'inset(0 50% 0 0)', right = 'inset(0 0 0 50%)';
+    old.style.clipPath = back.style.clipPath = dir > 0 ? left : right;
+    front.style.clipPath = dir > 0 ? right : left;
+    old.style.zIndex = 1;
+    front.style.zIndex = back.style.zIndex = 2;
+    const how = { duration: 640, fill: 'both' };
+    const up = 'cubic-bezier(.5, 0, .9, .6)', down = 'cubic-bezier(.1, .4, .5, 1)';
+    this.motion = [
+      front.animate([{ transform: this.tilt(0), easing: up }, { offset: .5, transform: this.tilt(-90 * dir) }, { transform: this.tilt(-90 * dir) }], how),
+      back.animate([{ transform: this.tilt(90 * dir) }, { offset: .5, transform: this.tilt(90 * dir), easing: down }, { transform: this.tilt(0) }], how),
+      this.shade(front, [[0, 0], [.5, .3], [1, .3]], how),
+      this.shade(back, [[0, .3], [.5, .3], [1, 0]], how),
+      this.shade(this.leaf, [[0, .25], [.5, 0], [1, 0]], how),
+      this.shade(old, [[0, 0], [.5, 0], [1, .25]], how),
+    ];
   }
 
   /** 넘어가는 중이면 바로 끝낸다 */
   settle() {
     for (const m of this.motion) { m.onfinish = null; m.cancel(); }
     this.motion = [];
-    if (this.twin) this.twin.style.visibility = 'hidden';
+    this.leaf.style.zIndex = this.leaf.style.transformOrigin = '';
+    for (const c of this.copies) {
+      c.used = false;
+      Object.assign(c.el.style, { visibility: 'hidden', clipPath: '', zIndex: '', transformOrigin: '' });
+    }
   }
-
   get start() { return this.startOf(this.page); }
   get end() { return this.startOf(this.page + 1); }
   get atEnd() { return this.section === this.sections.length - 1 && this.page === this.pages - 1; }

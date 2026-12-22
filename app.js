@@ -12,7 +12,7 @@ const el = (tag, props = {}, ...kids) => {
 const pctText = p => (p >= 100 ? '100' : (Math.floor(p * 10) / 10).toFixed(1)) + '%';
 
 const books = new Map();
-let settings = { size: 19, leading: 1.8, margin: 24, font: 'serif', theme: 'light', upd: 0 };
+let settings = { size: 19, leading: 1.8, margin: 24, font: 'serif', theme: 'light', flip: 'book', upd: 0 };
 let book = null, text = '', toc = [];
 const pager = new Pager($('view'), $('text'));
 
@@ -411,7 +411,8 @@ function jump(pos) {
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 function turn(dir, axis = 'x') {
   if (!$('menu').hidden) { $('menu').hidden = true; return; }
-  if (pager.turn(dir, still.matches ? '' : axis)) moved();
+  const effect = still.matches || settings.flip === 'none' ? '' : settings.flip === 'book' && axis === 'x' ? 'book' : axis;
+  if (pager.turn(dir, effect)) moved();
   else toast(dir > 0 ? '마지막 쪽이에요.' : '첫 쪽이에요.');
 }
 
@@ -548,13 +549,13 @@ const showMarks = () => sheet('책갈피', body => {
 });
 $('open-marks').onclick = showMarks;
 
-// ---------- 보기 설정
+// ---------- 설정
 function cleanSettings(s) {
   const n = (v, lo, hi, d) => Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
   const one = (v, list) => list.includes(v) ? v : list[0];
   return {
     size: n(s.size, 14, 34, 19), leading: n(s.leading, 1.3, 2.6, 1.8), margin: Math.round(n(s.margin, 8, 56, 24)),
-    font: one(s.font, ['serif', 'sans']), theme: one(s.theme, ['light', 'sepia', 'dark']), upd: n(s.upd, 0, Infinity, 0),
+    font: one(s.font, ['serif', 'sans']), theme: one(s.theme, ['light', 'sepia', 'dark']), flip: one(s.flip, ['book', 'slide', 'none']), upd: n(s.upd, 0, Infinity, 0),
   };
 }
 function applyLook() {
@@ -572,7 +573,7 @@ function setLook(patch) {
   changed(SOON);
   applyLook();
 }
-$('open-look').onclick = () => sheet('보기', body => {
+$('open-look').onclick = () => sheet('설정', body => {
   const range = (label, key, min, max, step) => {
     const i = el('input', { type: 'range', min, max, step });
     i.value = settings[key];
@@ -597,6 +598,7 @@ $('open-look').onclick = () => sheet('보기', body => {
   body.append(
     choice('배경', 'theme', [['light', '밝게'], ['sepia', '미색'], ['dark', '어둡게']]),
     choice('글꼴', 'font', [['serif', '명조'], ['sans', '고딕']]),
+    choice('넘기는 효과', 'flip', [['book', '책장 넘김'], ['slide', '밀기'], ['none', '없음']]),
     range('글자 크기', 'size', 14, 34, 1), range('줄 간격', 'leading', 1.3, 2.6, 0.1), range('좌우 여백', 'margin', 8, 56, 4), sample);
   body.onchange = body.onclick = show;
   show();

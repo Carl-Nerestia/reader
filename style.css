@@ -43,6 +43,8 @@ h1 { font-size: 28px; }
 #reader { position: fixed; inset: 0; background: var(--paper); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #view { position: absolute; inset: 0; overflow: hidden; touch-action: none; }
 .leaf { position: absolute; inset: 0; overflow: hidden; background: var(--paper); box-shadow: 0 0 0 1px var(--line), 0 0 14px rgb(0 0 0 / .15); }
+.shade { position: absolute; inset: 0; background: linear-gradient(90deg, #000, rgb(0 0 0 / .15)); opacity: 0; pointer-events: none; }
+.spread .shade { background: linear-gradient(90deg, rgb(0 0 0 / .15), #000 50%, rgb(0 0 0 / .15)); }
 .text {
   position: absolute; top: calc(var(--top) + 24px); bottom: calc(var(--bottom) + 36px);
   column-fill: auto; text-align: justify; white-space: pre-wrap; overflow-wrap: anywhere;
