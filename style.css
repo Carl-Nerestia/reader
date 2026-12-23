@@ -43,8 +43,16 @@ h1 { font-size: 28px; }
 #reader { position: fixed; inset: 0; background: var(--paper); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #view { position: absolute; inset: 0; overflow: hidden; touch-action: none; }
 .leaf { position: absolute; inset: 0; overflow: hidden; background: var(--paper); box-shadow: 0 0 0 1px var(--line), 0 0 14px rgb(0 0 0 / .15); }
-.shade { position: absolute; inset: 0; background: linear-gradient(90deg, #000, rgb(0 0 0 / .15)); opacity: 0; pointer-events: none; }
-.spread .shade { background: linear-gradient(90deg, rgb(0 0 0 / .15), #000 50%, rgb(0 0 0 / .15)); }
+/* 책장 넘김: 접혀 올라온 종이 뒷면, 그 끝의 그림자, 접힌 선의 굴곡 */
+.sheet { visibility: hidden; background: color-mix(in srgb, var(--paper) 95%, var(--ink)); }
+.edge, .fold { position: absolute; inset: 0; visibility: hidden; transform-origin: 0 0; pointer-events: none; }
+.edge::before, .fold::before, .fold::after { content: ''; position: absolute; }
+.edge::before { inset-block: 0; right: 100%; width: 30px; background: linear-gradient(270deg, rgb(0 0 0 / .2), transparent); }
+.edge.back::before { right: auto; left: 100%; background: linear-gradient(90deg, rgb(0 0 0 / .2), transparent); }
+.fold::before, .fold::after { bottom: 100%; height: 200%; }
+.fold::before { right: 100%; width: 110px; background: linear-gradient(270deg, rgb(0 0 0 / .26), rgb(0 0 0 / .05) 16%, rgb(255 255 255 / .3) 34%, rgb(0 0 0 / .09) 66%, transparent); }
+.fold::after { left: 0; width: 60px; background: linear-gradient(90deg, rgb(0 0 0 / .28), transparent); }
+[data-theme=dark] .fold::before { background: linear-gradient(270deg, rgb(0 0 0 / .5), rgb(0 0 0 / .1) 16%, rgb(255 255 255 / .07) 34%, rgb(0 0 0 / .25) 66%, transparent); }
 .text {
   position: absolute; top: calc(var(--top) + 24px); bottom: calc(var(--bottom) + 36px);
   column-fill: auto; text-align: justify; white-space: pre-wrap; overflow-wrap: anywhere;

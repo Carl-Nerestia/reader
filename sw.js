@@ -1,5 +1,5 @@
 // 앱 파일을 저장해 인터넷 없이 실행한다. 앱을 고치면 VERSION을 올린다.
-const VERSION = 'txt-reader-5';
+const VERSION = 'txt-reader-6';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'core.js', 'db.js', 'reader.js', 'backup.js',
   'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
