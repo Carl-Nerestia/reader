@@ -2,6 +2,7 @@
 import { buildSections, sectionAt, lastAtOrBefore, pageShape } from './core.js';
 
 const easePeel = p => { const q = p ** .8; return q * q * (3 - 2 * q); };
+const easeOut = p => 1 - (1 - p) ** 3;
 
 /**
  * 종이를 e(0~1)만큼 넘겼을 때의 모양. 접힌 선의 아래쪽이 먼저 나아가고 끝에서는 곧게 선다.
@@ -35,12 +36,14 @@ export class Pager {
     this.body = body;
     this.leaf = body.parentElement;
     this.motion = [];
+    this.flip = null;
     this.copies = [];
     this.version = 0;
     this.text = '';
   }
 
   load(text, toc) {
+    this.settle();
     this.text = text;
     this.tocStarts = new Set(toc.map(t => t.pos));
     this.sections = buildSections(text, toc);
@@ -147,24 +150,61 @@ export class Pager {
 
   /** 넘어갔으면 true. effect: 'x' | 'y' 그 방향으로 밀기, 'book' 책장 넘김, 없으면 바로 바꾼다 */
   turn(dir, effect) {
+    if (!this.begin(dir, effect)) return false;
+    if (effect) this.play(1, effect === 'book' ? easePeel : easeOut);
+    return true;
+  }
+
+  /** 손가락으로 잡는다. 놓을 때까지는 되돌릴 수 있다. 넘길 쪽이 없으면 false */
+  grab(dir, effect) {
+    if (!this.begin(dir, effect)) return false;
+    this.flip.undo = true;
+    this.follow(0);
+    return true;
+  }
+
+  /** 손가락이 움직인 거리(px)만큼 종이를 옮긴다 */
+  follow(px) {
+    const f = this.flip;
+    if (!f) return;
+    f.e = Math.max(0, Math.min(1, px / f.reach));
+    for (const [e, style] of f.pose(f.e)) Object.assign(e.style, style);
+  }
+
+  /** 손을 뗐다. go면 마저 넘기고 아니면 제자리로 돌아간다. 넘어갔으면 true */
+  release(go) {
+    const f = this.flip;
+    if (!f) return false;
+    f.undo = !go;
+    this.play(go ? 1 : 0, easeOut);
+    return go;
+  }
+
+  /** 새 쪽을 깔고 옛 쪽을 겹으로 덮어 넘길 준비를 한다 */
+  begin(dir, effect) {
+    this.settle();
+    const from = { section: this.section, page: this.page };
     const page = this.page + dir, inside = page >= 0 && page < this.pages;
     const next = this.section + dir;
     if (!inside && (next < 0 || next >= this.sections.length)) return false;
-    this.settle();
-    const book = effect === 'book', spread = book && this.cols > 1;
     const old = effect && this.copy();
     if (inside) this.show(page);
     else {
       this.render(next);
       this.show(dir > 0 ? 0 : this.pages - 1);
     }
-    if (!effect) return true;
-    if (book) this.peel(dir, old, spread && this.copy());
-    else this.slide(dir, effect, old);
-    this.motion[0].onfinish = () => this.settle();
+    if (effect) this.flip = { e: 0, from, ...effect === 'book' ? this.peel(dir, old) : this.slide(dir, effect, old) };
     return true;
   }
 
+  /** 지금 모양에서 to(0 또는 1)까지 저절로 움직인다 */
+  play(to, ease) {
+    const { e, time, pose } = this.flip, far = Math.abs(to - e);
+    const steps = Array.from({ length: 31 }, (_, i) => pose(e + (to - e) * ease(i / 30)));
+    const how = { duration: time * (.4 + .6 * far), fill: 'both' };
+    this.motion = steps[0].map(([el], i) => el.animate(steps.map(s => s[i][1]), how));
+    this.motion[0].onfinish = () => this.settle();
+  }
   /** 지금 쪽과 똑같은 겹. 구간이나 모양이 그대로면 전에 만든 것을 다시 쓴다 */
   copy() {
     let c = this.copies.find(x => !x.used && x.version === this.version);
@@ -184,16 +224,13 @@ export class Pager {
   }
 
   slide(dir, axis, old) {
-    const x = axis === 'x' ? dir * this.step : 0, y = axis === 'y' ? dir * this.view.clientHeight : 0;
-    const how = { duration: axis === 'x' ? 280 : 320, easing: 'cubic-bezier(.25, .7, .25, 1)', fill: 'both' };
-    this.motion = [
-      this.leaf.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }], how),
-      old.animate([{ transform: 'none' }, { transform: `translate(${-x}px, ${-y}px)` }], how),
-    ];
+    const reach = axis === 'x' ? this.step : this.view.clientHeight;
+    const move = v => ({ transform: axis === 'x' ? `translate(${v}px, 0px)` : `translate(0px, ${v}px)` });
+    return { reach, time: axis === 'x' ? 280 : 320, pose: e => [[this.leaf, move(dir * reach * (1 - e))], [old, move(-dir * reach * e)]] };
   }
 
   /** 종이가 모서리부터 말리며 넘어간다. 다음 쪽은 오른쪽 끝부터, 이전 쪽은 왼쪽 끝부터 들린다 */
-  peel(dir, old, back) {
+  peel(dir, old) {
     if (!this.extras) {
       this.extras = ['leaf sheet', 'edge', 'fold'].map(className => {
         const e = Object.assign(document.createElement('div'), { className, ariaHidden: 'true' });
@@ -201,29 +238,37 @@ export class Pager {
         return e;
       });
     }
-    const [sheet, edge, fold] = this.extras, flap = back || sheet;
-    const w = this.step, h = this.view.clientHeight, spread = !!back;
-    const frames = Array.from({ length: 31 }, (_, i) => foldAt(easePeel(i / 30), w, h, spread, dir));
+    const spread = this.cols > 1, [sheet, edge, fold] = this.extras, flap = spread ? this.copy() : sheet;
+    const w = this.step, h = this.view.clientHeight;
     old.style.zIndex = 1; edge.style.zIndex = 2; flap.style.zIndex = 3; fold.style.zIndex = 4;
     edge.classList.toggle('back', dir < 0);
     flap.style.transformOrigin = '0 0';
     for (const e of [flap, edge, fold]) e.style.visibility = 'visible';
-    const how = { duration: spread ? 680 : 560, fill: 'both' };
-    this.motion = [
-      old.animate(frames.map(f => ({ clipPath: f.front })), how),
-      flap.animate(frames.map(f => ({ clipPath: f.flap, transform: f.sheet })), how),
-      edge.animate(frames.map(f => ({ transform: f.sheet, opacity: f.edge })), how),
-      fold.animate(frames.map(f => ({ transform: f.fold, opacity: f.crease })), how),
-    ];
+    return {
+      reach: spread ? w / 2 : w,
+      time: spread ? 680 : 560,
+      pose: e => {
+        const f = foldAt(e, w, h, spread, dir);
+        return [[old, { clipPath: f.front }], [flap, { clipPath: f.flap, transform: f.sheet }],
+          [edge, { transform: f.sheet, opacity: f.edge }], [fold, { transform: f.fold, opacity: f.crease }]];
+      },
+    };
   }
 
-  /** 넘어가는 중이면 바로 끝낸다 */
+  /** 넘어가는 중이면 바로 끝낸다. 손에 잡혀 있거나 돌아가던 종이는 원래 쪽으로 되돌린다 */
   settle() {
     for (const m of this.motion) { m.onfinish = null; m.cancel(); }
     this.motion = [];
     for (const c of this.copies) c.used = false;
+    this.leaf.style.transform = '';
     for (const e of [...this.copies.map(c => c.el), ...this.extras || []]) {
-      Object.assign(e.style, { visibility: 'hidden', zIndex: '', transformOrigin: '' });
+      Object.assign(e.style, { visibility: 'hidden', zIndex: '', transformOrigin: '', transform: '', clipPath: '', opacity: '' });
+    }
+    const f = this.flip;
+    this.flip = null;
+    if (f?.undo) {
+      this.render(f.from.section);
+      this.show(f.from.page);
     }
   }
   get start() { return this.startOf(this.page); }

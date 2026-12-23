@@ -1,3 +1,13 @@
+/* 앱에 든 글꼴. 굵은 파일이 없는 글꼴과 기울임은 브라우저가 만들어 그린다. 사용 조건은 font-license.txt */
+@font-face { font-family: NanumMyeongjoWeb; font-weight: 400; src: url(font-nanum-myeongjo-400.woff2) format('woff2'); }
+@font-face { font-family: NanumMyeongjoWeb; font-weight: 700; src: url(font-nanum-myeongjo-700.woff2) format('woff2'); }
+@font-face { font-family: GowunBatangWeb; font-weight: 400; src: url(font-gowun-batang-400.woff2) format('woff2'); }
+@font-face { font-family: GowunBatangWeb; font-weight: 700; src: url(font-gowun-batang-700.woff2) format('woff2'); }
+@font-face { font-family: NanumGothicWeb; font-weight: 400; src: url(font-nanum-gothic-400.woff2) format('woff2'); }
+@font-face { font-family: NanumGothicWeb; font-weight: 700; src: url(font-nanum-gothic-700.woff2) format('woff2'); }
+@font-face { font-family: GowunDodumWeb; font-weight: 400; src: url(font-gowun-dodum-400.woff2) format('woff2'); }
+@font-face { font-family: NanumPenWeb; font-weight: 400; src: url(font-nanum-pen-script-400.woff2) format('woff2'); }
+
 :root {
   --paper: #fbfaf7; --ink: #1f1d1a; --soft: #6d6860; --line: #e2ded5; --ribbon: #a3352b;
   --top: env(safe-area-inset-top, 0px); --bottom: env(safe-area-inset-bottom, 0px);
@@ -56,12 +66,17 @@ h1 { font-size: 28px; }
 .text {
   position: absolute; top: calc(var(--top) + 24px); bottom: calc(var(--bottom) + 36px);
   column-fill: auto; text-align: justify; white-space: pre-wrap; overflow-wrap: anywhere;
-  font-size: var(--size); line-height: var(--leading); orphans: 1; widows: 1;
+  font-size: var(--size); line-height: var(--leading); font-weight: var(--weight); font-style: var(--slant); orphans: 1; widows: 1;
 }
 .text p { margin: 0; }
 .text .blank { height: .7em; }
 .text .chapter { font-weight: 700; margin-bottom: .8em; text-align: left; }
-[data-font=serif] .text { font-family: AppleMyungjo, 'Nanum Myeongjo', 'Noto Serif KR', Batang, ui-serif, serif; }
+:is([data-font=serif] .text, [data-face=serif]) { font-family: AppleMyungjo, 'Nanum Myeongjo', 'Noto Serif KR', Batang, ui-serif, serif; }
+:is([data-font=nanum-myeongjo] .text, [data-face=nanum-myeongjo]) { font-family: NanumMyeongjoWeb, AppleMyungjo, Batang, serif; }
+:is([data-font=gowun-batang] .text, [data-face=gowun-batang]) { font-family: GowunBatangWeb, AppleMyungjo, Batang, serif; }
+:is([data-font=nanum-gothic] .text, [data-face=nanum-gothic]) { font-family: NanumGothicWeb, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; }
+:is([data-font=gowun-dodum] .text, [data-face=gowun-dodum]) { font-family: GowunDodumWeb, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; }
+:is([data-font=nanum-pen] .text, [data-face=nanum-pen]) { font-family: NanumPenWeb, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; }
 #percent { position: absolute; right: 22px; bottom: calc(var(--bottom) + 8px); font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums; pointer-events: none; }
 #ribbon { position: absolute; top: 0; right: 20px; width: 14px; height: calc(var(--top) + 20px); background: var(--ribbon); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 6px), 0 100%); pointer-events: none; }
 .bar { position: absolute; inset-inline: 0; background: var(--paper); }
@@ -95,6 +110,10 @@ input[type=text], input[type=password], input[type=search], textarea { width: 10
 .check input { width: 22px; height: 22px; margin: 0; accent-color: var(--ribbon); }
 .choices { display: flex; gap: 8px; }
 .choices button { flex: 1; border: 1px solid var(--line); border-radius: 8px; }
+.choices.fonts { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+.choices [data-face=nanum-pen] { font-size: 23px; line-height: 1; }
+.choices .bold { font-weight: 700; }
+.choices .italic { font-style: italic; }
 .choices [aria-pressed=true] { border-color: var(--ink); font-weight: 700; }
 #sheet-body h3 { font-size: 16px; margin-block: 24px 4px; }
 #sheet-body ol { padding-left: 22px; }

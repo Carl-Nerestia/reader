@@ -12,7 +12,7 @@ const el = (tag, props = {}, ...kids) => {
 const pctText = p => (p >= 100 ? '100' : (Math.floor(p * 10) / 10).toFixed(1)) + '%';
 
 const books = new Map();
-let settings = { size: 19, leading: 1.8, margin: 24, font: 'serif', theme: 'light', flip: 'book', upd: 0 };
+let settings = { size: 19, leading: 1.8, margin: 24, font: 'serif', bold: false, italic: false, theme: 'light', flip: 'book', upd: 0 };
 let book = null, text = '', toc = [];
 const pager = new Pager($('view'), $('text'));
 
@@ -409,23 +409,61 @@ function jump(pos) {
   moved();
 }
 const still = matchMedia('(prefers-reduced-motion: reduce)');
+const effectFor = axis => still.matches || settings.flip === 'none' ? '' : settings.flip === 'book' && axis === 'x' ? 'book' : axis;
+const noMore = dir => toast(dir > 0 ? '마지막 쪽이에요.' : '첫 쪽이에요.');
 function turn(dir, axis = 'x') {
   if (!$('menu').hidden) { $('menu').hidden = true; return; }
-  const effect = still.matches || settings.flip === 'none' ? '' : settings.flip === 'book' && axis === 'x' ? 'book' : axis;
-  if (pager.turn(dir, effect)) moved();
-  else toast(dir > 0 ? '마지막 쪽이에요.' : '첫 쪽이에요.');
+  if (pager.turn(dir, effectFor(axis))) moved(); else noMore(dir);
 }
 
+// 손가락이 움직이는 동안 종이가 따라온다. dir: 잡은 방향, held: 종이를 실제로 잡았는지
 let down = null;
-$('view').addEventListener('pointerdown', e => { down = e.isPrimary ? { x: e.clientX, y: e.clientY } : null; });
-$('view').addEventListener('pointercancel', () => { down = null; });
-$('view').addEventListener('pointerup', e => {
-  if (!down) return;
-  const dx = e.clientX - down.x, dy = e.clientY - down.y;
+const SLOP = 8;
+function letGo() {
+  if (down?.held) pager.release(false);
   down = null;
-  const axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y', far = axis === 'x' ? dx : dy;
-  if (Math.abs(far) > 40) return turn(far < 0 ? 1 : -1, axis);
-  if (Math.hypot(dx, dy) > 12) return;
+}
+$('view').addEventListener('pointerdown', e => {
+  letGo();
+  if (!e.isPrimary) return;
+  down = { x: e.clientX, y: e.clientY, axis: '', dir: 0, held: false, trail: [] };
+  // 넘기는 중에 글이 새로 그려져도 손가락을 놓치지 않게 한다
+  try { $('view').setPointerCapture(e.pointerId); } catch { /* 이미 뗀 손가락 */ }
+});
+$('view').addEventListener('pointercancel', e => { if (e.isPrimary) letGo(); });
+const farOf = e => down.axis === 'x' ? e.clientX - down.x : e.clientY - down.y;
+$('view').addEventListener('pointermove', e => {
+  if (!down || !e.isPrimary) return;
+  if (!down.axis) {
+    const dx = e.clientX - down.x, dy = e.clientY - down.y;
+    if (Math.hypot(dx, dy) <= SLOP) return;
+    down.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+  }
+  const far = farOf(e), effect = effectFor(down.axis);
+  down.trail = [...down.trail.filter(p => e.timeStamp - p.t < 100), { t: e.timeStamp, far }];
+  if (!effect || !$('menu').hidden) return;
+  const dir = far < 0 ? 1 : -1;
+  if (dir !== down.dir && Math.abs(far) > SLOP) {
+    down.dir = dir;
+    // 반대로 되밀면 pager가 잡았던 쪽을 제자리에 두고 다른 쪽을 잡는다
+    pager.settle();
+    down.held = pager.grab(dir, effect);
+  }
+  if (down.held) pager.follow(dir === down.dir ? Math.abs(far) - SLOP : 0);
+});
+$('view').addEventListener('pointerup', e => {
+  if (!down || !e.isPrimary) return;
+  if (down.axis) {
+    const far = farOf(e), first = down.trail[0], took = e.timeStamp - (first?.t ?? 0);
+    const { held, axis } = down, dir = held ? down.dir : far < 0 ? 1 : -1;
+    down = null;
+    // 넘기려던 방향으로 간 거리(px)와 빠르기(px/ms). 멈췄다 떼면 빠르기는 0에 가깝다
+    const gone = -dir * far, speed = first && took > 0 ? -dir * (far - first.far) / took : 0;
+    if (!held) { if (gone > 40) turn(dir, axis); return; }
+    if (pager.release(speed > -.2 && (gone > 80 || (gone > 20 && speed > .2)))) moved();
+    return;
+  }
+  down = null;
   const x = e.clientX / innerWidth;
   if (x < 0.3) turn(-1);
   else if (x > 0.7) turn(1);
@@ -550,22 +588,33 @@ const showMarks = () => sheet('책갈피', body => {
 $('open-marks').onclick = showMarks;
 
 // ---------- 설정
+/** 설정값, 이름, 앱에 든 글꼴 이름(없으면 기기에 있는 글꼴). 모양은 style.css에 있다 */
+const FONTS = [['serif', '기본 명조'], ['sans', '기본 고딕'], ['nanum-myeongjo', '나눔명조', 'NanumMyeongjoWeb'], ['gowun-batang', '고운바탕', 'GowunBatangWeb'],
+  ['nanum-gothic', '나눔고딕', 'NanumGothicWeb'], ['gowun-dodum', '고운돋움', 'GowunDodumWeb'], ['nanum-pen', '나눔손글씨 펜', 'NanumPenWeb']];
 function cleanSettings(s) {
   const n = (v, lo, hi, d) => Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
   const one = (v, list) => list.includes(v) ? v : list[0];
   return {
     size: n(s.size, 14, 34, 19), leading: n(s.leading, 1.3, 2.6, 1.8), margin: Math.round(n(s.margin, 8, 56, 24)),
-    font: one(s.font, ['serif', 'sans']), theme: one(s.theme, ['light', 'sepia', 'dark']), flip: one(s.flip, ['book', 'slide', 'none']), upd: n(s.upd, 0, Infinity, 0),
+    font: one(s.font, FONTS.map(f => f[0])), bold: s.bold === true, italic: s.italic === true, theme: one(s.theme, ['light', 'sepia', 'dark']), flip: one(s.flip, ['book', 'slide', 'none']), upd: n(s.upd, 0, Infinity, 0),
   };
 }
 function applyLook() {
   const root = document.documentElement;
   root.dataset.theme = settings.theme;
   root.dataset.font = settings.font;
+  root.style.setProperty('--weight', settings.bold ? 700 : 400);
+  root.style.setProperty('--slant', settings.italic ? 'italic' : 'normal');
   root.style.setProperty('--size', settings.size + 'px');
   root.style.setProperty('--leading', settings.leading);
   document.querySelector('meta[name=theme-color]').content = getComputedStyle(root).getPropertyValue('--paper').trim();
   relayout();
+  // 글꼴이 늦게 준비되면 글자 폭이 달라지므로 쪽을 다시 나눈다
+  const { font } = settings, face = FONTS.find(f => f[0] === font)[2], specs = [400, 700].map(w => `${w} 16px ${face}`);
+  if (face && !specs.every(s => document.fonts.check(s, '가'))) {
+    Promise.all(specs.map(s => document.fonts.load(s, '가'))).then(() => { if (settings.font === font) relayout(); })
+      .catch(() => toast('글씨체를 불러오지 못했어요. 인터넷에 연결한 뒤 다시 골라 주세요.'));
+  }
 }
 function setLook(patch) {
   settings = cleanSettings({ ...settings, ...patch, upd: Date.now() });
@@ -587,17 +636,25 @@ $('open-look').onclick = () => sheet('설정', body => {
     }));
     return el('div', { className: 'field' }, el('span', { textContent: label }), el('div', { className: 'choices' }, ...bs));
   };
+  const toggle = (label, key) => el('button', {
+    textContent: label, className: key, ariaPressed: String(settings[key]),
+    onclick: e => { setLook({ [key]: !settings[key] }); e.currentTarget.ariaPressed = String(settings[key]); },
+  });
+  const fonts = choice('글씨체', 'font', FONTS);
+  fonts.lastChild.classList.add('fonts');
+  FONTS.forEach(([v], i) => { fonts.lastChild.children[i].dataset.face = v; });
   const sample = el('p', { textContent: core.excerpt(text, pager.start, 100) });
   sample.id = 'look-sample';
   const show = () => {
     sample.style.fontSize = settings.size + 'px';
     sample.style.lineHeight = settings.leading;
-    sample.style.fontFamily = getComputedStyle($('text')).fontFamily;
+    const { fontFamily, fontWeight, fontStyle } = getComputedStyle($('text'));
+    Object.assign(sample.style, { fontFamily, fontWeight, fontStyle });
     sample.style.paddingInline = Math.max(0, settings.margin - 20) + 'px';
   };
   body.append(
     choice('배경', 'theme', [['light', '밝게'], ['sepia', '미색'], ['dark', '어둡게']]),
-    choice('글꼴', 'font', [['serif', '명조'], ['sans', '고딕']]),
+    fonts, el('div', { className: 'field' }, el('span', { textContent: '글자 모양' }), el('div', { className: 'choices' }, toggle('굵게', 'bold'), toggle('기울임', 'italic'))),
     choice('넘기는 효과', 'flip', [['book', '책장 넘김'], ['slide', '밀기'], ['none', '없음']]),
     range('글자 크기', 'size', 14, 34, 1), range('줄 간격', 'leading', 1.3, 2.6, 0.1), range('좌우 여백', 'margin', 8, 56, 4), sample);
   body.onchange = body.onclick = show;
